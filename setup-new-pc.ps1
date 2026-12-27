@@ -104,7 +104,7 @@ if ($needWriteConfig) {
         $AppSecret = (Read-Host '3) 本电脑专属主机器人 App Secret').Trim()
 
         if ([string]::IsNullOrWhiteSpace($OwnerOpenId)) {
-            $OwnerOpenId = (Read-Host '4) 你的飞书个人 Open ID（例如 ou_xxxxxxxx）').Trim()
+            $OwnerOpenId = (Read-Host '4) 你的飞书个人 Open ID（可留空，启动后给新机器人发任意一句话自动绑定）').Trim()
         }
 
         if ([string]::IsNullOrWhiteSpace($MirrorAppId)) {
@@ -114,8 +114,6 @@ if ($needWriteConfig) {
         if ([string]::IsNullOrWhiteSpace($MirrorAppSecret)) {
             $MirrorAppSecret = (Read-Host '6) 共用镜像机器人「我（电脑端）」App Secret（可留空稍后补填）').Trim()
         }
-    } elseif ([string]::IsNullOrWhiteSpace($OwnerOpenId) -and (-not (Test-Path $configPath))) {
-        throw '非交互首次初始化时必须传入 -OwnerOpenId 参数（你的飞书个人 ou_xxx）。'
     }
 
     $env:SETUP_CFG_PATH = $configPath

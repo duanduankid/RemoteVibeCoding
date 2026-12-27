@@ -1,53 +1,76 @@
-# AI 自动部署与更新执行手册（供新电脑的 Antigravity / AI 助手直接读取并执行）
+# AI 全自动部署与更新执行手册（供新电脑的 Antigravity / AI 助手直接读取并执行）
 
-本文件用于指导 Windows 新电脑上的 AI 助手通过用户的一句话指令，全自动完成 `RemoteVibeCoding` 的初始化部署或增量代码更新。
+本文件用于让用户只需发**一句话（只需告诉本电脑名称，如 `公司` / `笔记本`）**，由新电脑的 AI 助手结合终端与浏览器全自动完成部署；除非遇到扫码登录或复制密钥等必须人工介入的动作，其余步骤全部自动完成，绝不让用户提前翻找各种 ID。
 
 ---
 
 ## 安全与边界红线（执行前必读）
 
-1. **严禁泄露凭证**：绝不在终端输出、聊天回复或日志文件中打印用户的 `appSecret` 或 `mirrorBot.appSecret`。
-2. **严禁推送本机密钥**：`notify/feishu-config.json` 与所有 `notify/.feishu-*.json` 已被 `.gitignore` 隔离，绝不强制 `git add -f`。
-3. **进程白名单**：`AntigravityFocusNav.exe` 严格仅允许操作进程名为 `Antigravity` 的窗口，严禁修改安全白名单去扫描或自动化操作微信。
+1. **严禁泄露凭证**：绝不在终端日志、聊天回复或任何提交文件中打印用户的 `appSecret` 或 `mirrorBot.appSecret`。
+2. **个人租户隔离**：在飞书开放平台操作前，**必须确认右上角处于个人租户（如「飞书个人用户」）**，绝不在公司企业租户下创建应用或拉群。
+3. **进程白名单**：`AntigravityFocusNav.exe` 严格仅允许操作进程名为 `Antigravity` 的窗口，严禁修改白名单去扫描或自动化操作微信。
 4. **独立工作区**：仅在 `RemoteVibeCoding` 目录与 `~/.gemini/config/hooks.json` 内操作，不触碰用户的其他业务项目。
-5. **脱离终端拉起**：启动 `AntigravityFocusNav.exe` 时必须通过 `Start-Process -FilePath 'explorer.exe' -ArgumentList '<exe完整路径>'` 脱离当前终端会话，避免命令退出时被 Windows Job Object 连带杀掉，并在一条独立的终端命令中复检 `AntigravityFocusNav` 与 `notify\.feishu-bridge.pid` 存活。
+5. **脱离终端拉起**：启动 `AntigravityFocusNav.exe` 时必须使用 `Start-Process -FilePath 'explorer.exe' -ArgumentList '<exe完整路径>'` 脱离当前终端会话，并在另一条独立命令中核验常驻进程与 `BRIDGE_READY` 日志。
 
 ---
 
-## 场景一：新 Windows 电脑首次全自动部署
+## 场景一：新 Windows 电脑首次全自动部署（仅需用户提供电脑名称）
 
-### 前置检查
-1. 确认代码已克隆到本地目录（默认 `D:\RemoteVibeCoding`，若 D 盘不存在可用 `C:\RemoteVibeCoding`）：
+假设用户说：“帮我部署 RemoteVibeCoding，这台电脑叫 `公司`”（若用户未说电脑名称，先只问这 1 个问题确认 `MachineName`）。
+
+### 阶段 1：准备本地基础环境（全程自动，无需打扰用户）
+1. 克隆公开仓库（免登录 GitHub）到本地目录（默认 `D:\RemoteVibeCoding`，若 D 盘不存在则用 `C:\RemoteVibeCoding`）：
    ```powershell
    git clone https://github.com/duanduankid/RemoteVibeCoding.git D:\RemoteVibeCoding
    ```
-2. 检查 Node.js 是否安装（`node -v`）；如未安装，先通过 `winget install -e --id OpenJS.NodeJS.LTS` 安装并刷新 PATH，或提示用户安装 Node.js LTS。
-3. 确认用户已提供以下信息（如缺少则直接向用户询问，不要猜测）：
-   - 本电脑名称 `MachineName`（例如 `公司`、`笔记本`、`家里`）
-   - 用户的飞书个人 `OwnerOpenId`（`ou_xxx`）
-   - 本电脑专属飞书主机器人的 `AppId` 与 `AppSecret`（如尚未在飞书个人版后台创建，按 `多电脑部署与同步指南.md` 第二节清单引导用户或通过浏览器协助完成）
-   - 共用镜像机器人 `我（电脑端）` 的 `MirrorAppId` 与 `MirrorAppSecret`（如用户暂未提供可先留空）
+2. 检查 Node.js（`node -v`）；若未安装，执行 `winget install -e --id OpenJS.NodeJS.LTS` 自动安装并刷新环境。
+3. 安装飞书 SDK 依赖并先预编译一次桌面伴侣：
+   ```powershell
+   Push-Location D:\RemoteVibeCoding\notify; npm.cmd install; Pop-Location
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\RemoteVibeCoding\build.ps1"
+   ```
+4. 若用户提到也需要遥控器，下载并拉起 `10RemoteHub v1.1.5` 安装包（或在阶段 3 追加 `-InstallRemoteHub`）。
 
-### 一键执行命令
-将下面参数替换为用户提供的真实值后执行（不需要交互确认，全程自动完成依赖安装、编译、写配置、合并全局 Hook、开启开机自启、离线自测与后台拉起）：
+### 阶段 2：通过浏览器自动配置飞书机器人（仅扫码与复制密钥时请用户协助）
+使用浏览器工具打开 `https://open.feishu.cn/app`：
+
+1. **扫码登录**：
+   - 若页面未登录，**暂停并提示用户用手机飞书扫码登录**；
+   - 登录完成后，先检查页面右上角租户，确保处于个人租户（**「飞书个人用户」**），若在公司租户请提醒用户切到个人租户再继续。
+2. **自动获取共用镜像机器人 `我（电脑端）` 的 App ID**：
+   - 在应用列表中找到名为 **`我（电脑端）`** 的已有应用（若不存在则按步骤 3 同样方式新建一个并开通 `im:message` 与 `im:message:send_as_bot` 后发布 `1.0.0`），点进其 **凭证与基础信息** 读取 `App ID`（记为 `MirrorAppId`）。
+   - 如果需要双机器人独立气泡（推荐），停留在 `我（电脑端）` 的「凭证与基础信息」页，请用户点击复制其 `App Secret` 发回（或直接帮用户写入本机配置）；若用户想省事跳过，也可留空 `MirrorAppSecret`。
+3. **按电脑名称自动创建（或复用）本机专属主机器人 `Antigravity·<MachineName>`**：
+   - 例如电脑名为 `公司`，则应用名称设为 **`Antigravity·公司`**（若列表中已存在同名应用则直接复用）；
+   - 自动完成以下全部网页配置（无需用户手动点）：
+     1. **添加应用能力**：开启 **机器人**；
+     2. **权限管理**：搜索并批量开通以下 7 项权限：
+        - `im:message`
+        - `im:message:send_as_bot`
+        - `im:chat`
+        - `im:chat:readonly`
+        - `im:message.group_msg`
+        - `im:message.p2p_msg:readonly`
+        - `im:message.reactions:write_only`
+     3. **版本管理与发布**：创建版本 `1.0.0` 并发布生效；
+     4. **凭证与基础信息**：读取 `App ID`（记为 `AppId`），停在当前页面请用户点击复制 **App Secret** 提供给你（切勿将密钥输出到公开日志）。
+
+### 阶段 3：一键写入配置、自测并启动长连接（全程自动）
+拿到 `AppId`、`AppSecret`（以及可选的 `MirrorAppId`、`MirrorAppSecret`）后，执行以下单条命令（注意 `-OwnerOpenId` 留空即可，系统会在阶段 5 自动认主绑定，无需用户查 `open_id`）：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\RemoteVibeCoding\setup-new-pc.ps1" `
   -NonInteractive `
-  -MachineName "<本机名>" `
-  -OwnerOpenId "<用户个人OpenId>" `
+  -MachineName "<电脑名称>" `
   -AppId "<本机主机器人AppId>" `
   -AppSecret "<本机主机器人AppSecret>" `
-  -MirrorAppId "<共用镜像机器人AppId>" `
-  -MirrorAppSecret "<共用镜像机器人AppSecret>" `
+  -MirrorAppId "<我(电脑端)的AppId>" `
+  -MirrorAppSecret "<我(电脑端)的AppSecret>" `
   -EnableAutoStart
 ```
+（若用户需要安装遥控器软件，在末尾追加 `-InstallRemoteHub`。）
 
-- 如果用户同时需要安装遥控器软件 `10RemoteHub v1.1.5`，在命令末尾追加 `-InstallRemoteHub` 参数即可自动下载并拉起安装程序。
-
-### 部署后必须完成的跨会话验证
-在**另一条独立命令**中执行以下核验，确认全部为 True / READY 后再向用户汇报完成：
-
+在另一条独立命令中核验长连接已经连上飞书服务器：
 ```powershell
 $nav = Get-Process -Name 'AntigravityFocusNav' -ErrorAction SilentlyContinue
 Write-Output ("NAV_PIDS=" + (($nav | ForEach-Object { $_.Id }) -join ','))
@@ -55,18 +78,30 @@ $bp = (Get-Content 'D:\RemoteVibeCoding\notify\.feishu-bridge.pid' -Raw -ErrorAc
 Write-Output ("BRIDGE_PID=" + $bp + " ALIVE=" + [bool](Get-Process -Id ([int]$bp) -ErrorAction SilentlyContinue))
 Get-Content 'D:\RemoteVibeCoding\notify\feishu-bridge.log' -Tail 5 -Encoding UTF8
 ```
+确认日志末尾出现 `BRIDGE_READY WebSocket long connection established.`。
 
-- 检查日志末尾出现 `BRIDGE_READY WebSocket long connection established.`。
-- 若为新建的飞书主机器人且飞书后台尚未保存「使用长连接接收事件」，此时长连接已在线，提醒用户在飞书后台「事件与回调」点一次保存并发布版本即可收发消息。
+### 阶段 4：自动在飞书后台开启长连接事件订阅并发布 `1.1.0`
+因为阶段 3 已经把长连接启动在线，此时切回浏览器中 **`Antigravity·<MachineName>`** 的后台：
+1. 进入 **事件与回调 -> 事件配置**：订阅方式选择 **「使用长连接接收事件」** 并点击 **保存**；
+2. 点击 **添加事件**，勾选并添加以下 2 个事件：
+   - `im.message.receive_v1`（接收消息 v2.0）
+   - `im.message.recalled_v1`（撤回消息）
+3. 进入 **版本管理与发布**：创建版本 `1.1.0` 并发布生效。
+
+### 阶段 5：发一个字自动绑定个人账号（零查 ID）
+告知用户最后一步：
+- 打开手机飞书，搜索刚建好的机器人 **`Antigravity·<MachineName>`**，随便给它发一条消息（例如 `1`）；
+- 桥接服务会自动识别并永久绑定用户的个人 `ownerOpenId` 到本机 `notify\feishu-config.json`，并回复确认；
+- 绑定完成后，在电脑端 Antigravity 发任意对话即可自动建出 `[<MachineName>] 项目 · xxx` 话题群并实现全套双向同步。
 
 ---
 
 ## 场景二：已有电脑一句话增量更新
 
-当用户说“帮我更新 RemoteVibeCoding”或“拉取最新飞书同步代码”时，直接执行以下单条命令（自动 `git pull --ff-only`、重编译、跑全量离线自测、保留本机密钥与状态并重启常驻服务）：
+当用户说“帮我更新 RemoteVibeCoding”或“拉取最新代码更新一下”时，直接执行以下单条命令（自动 `git pull --ff-only`、重编译、跑离线自测、保留本机全部配置与密钥并重启常驻服务）：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\RemoteVibeCoding\update.ps1"
 ```
 
-随后同样在一条独立命令中核验 `AntigravityFocusNav` 进程、`.feishu-bridge.pid` 与 `feishu-bridge.log` 末尾的 `BRIDGE_READY` 即可汇报完成。
+随后在一条独立命令中核验 `AntigravityFocusNav` 进程、`.feishu-bridge.pid` 与 `feishu-bridge.log` 末尾的 `BRIDGE_READY` 即可汇报完成。

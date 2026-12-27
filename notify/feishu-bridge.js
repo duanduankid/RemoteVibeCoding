@@ -258,7 +258,24 @@ function cancelDesktopAntigravity() {
   });
 }
 
-// 处理你在手机飞书发出的消息事件（支持 image 纯图暂存、text 触发联合发送、post 图文混排）
+// 新电脑首次使用时若未配置 ownerOpenId，自动将首位向本机器人发消息的用户绑定为所有者并写入本地配置
+function autoBindOwnerIfNeeded(cfg, senderOpenId, configPath = core.CONFIG_PATH) {
+  const existing = String((cfg && cfg.ownerOpenId) || '').trim();
+  const candidate = String(senderOpenId || '').trim();
+  if (existing || !candidate || !candidate.startsWith('ou_')) {
+    return false;
+  }
+  const latest = core.readJsonSafe(configPath, cfg || {});
+  if (String(latest.ownerOpenId || '').trim()) {
+    return false;
+  }
+  latest.ownerOpenId = candidate;
+  core.writeJsonSafe(configPath, latest);
+  if (cfg) cfg.ownerOpenId = candidate;
+  return true;
+}
+
+// 处理你在手机飞书发出的消息事件（支持首次自动认主绑定、image 纯图暂存、text 触发联合发送、post 图文混排）
 async function processIncomingMessage(data) {
   const cfg = core.loadConfig();
   if (!core.isAppConfigured(cfg)) return;
@@ -267,12 +284,6 @@ async function processIncomingMessage(data) {
   const senderOpenId = data && data.sender && data.sender.sender_id && data.sender.sender_id.open_id;
   const message = data && data.message;
   if (!message || senderType === 'app') return;
-
-  const ownerOpenId = String(cfg.ownerOpenId || '').trim();
-  if (ownerOpenId && senderOpenId !== ownerOpenId) {
-    logBridge(`IGNORED_SENDER openId=${senderOpenId}`);
-    return;
-  }
 
   const messageId = message.message_id;
   if (!messageId || PROCESSED_IDS.has(messageId)) return;
@@ -288,6 +299,31 @@ async function processIncomingMessage(data) {
   const replyAnchorId = rootId || messageId;
   const msgType = message.message_type;
   const apiBase = String(cfg.apiBase || 'https://open.feishu.cn').replace(/\/+$/, '');
+
+  // 新电脑首次初始化后尚未绑定 ownerOpenId 时，自动绑定首位向本机器人发消息的个人飞书账号
+  const ownerOpenId = String(cfg.ownerOpenId || '').trim();
+  if (!ownerOpenId) {
+    const bound = autoBindOwnerIfNeeded(cfg, senderOpenId);
+    if (bound) {
+      const token = await core.getTenantAccessToken(cfg, { apiBase });
+      await core.addMessageReaction(token, messageId, 'OK', apiBase);
+      const label = String(cfg.machineName || '当前电脑').trim();
+      await core.sendMarkdownAsBot(
+        token,
+        chatId,
+        `已自动绑定你的个人飞书账号（本机标识：**${label}**）。\n\n现在在电脑端 Antigravity 发起任意对话，系统就会自动在飞书创建对应的项目话题群并开始双向同步。`,
+        { replyToMessageId: rootId ? replyAnchorId : '', apiBase }
+      );
+      logBridge(`OWNER_AUTO_BOUND machine=${label}`);
+    }
+    return;
+  }
+
+  if (senderOpenId !== ownerOpenId) {
+    logBridge(`IGNORED_SENDER openId=${senderOpenId}`);
+    return;
+  }
+
   const token = await core.getTenantAccessToken(cfg, { apiBase });
 
   // 场景 1：纯图片消息 -> 按当前话题楼隔离暂存本地并贴 OK 表情，绝不触发电脑端思考，等待后续文字消息
@@ -659,9 +695,25 @@ async function runBridgeSelfTest() {
       throw new Error('post 图文解析异常');
     }
 
+    // 校验首次消息自动认主绑定逻辑（空 ownerOpenId 自动写入，已有则绝不覆写）
+    const tmpCfgPath = path.join(__dirname, '.st-bind-cfg.tmp.json');
+    try {
+      core.writeJsonSafe(tmpCfgPath, { enabled: true, ownerOpenId: '' });
+      const mockCfg = core.readJsonSafe(tmpCfgPath, {});
+      const firstBind = autoBindOwnerIfNeeded(mockCfg, 'ou_mock_owner_1', tmpCfgPath);
+      const secondBind = autoBindOwnerIfNeeded(mockCfg, 'ou_mock_other_2', tmpCfgPath);
+      const persisted = core.readJsonSafe(tmpCfgPath, {});
+      if (!firstBind || secondBind || persisted.ownerOpenId !== 'ou_mock_owner_1') {
+        throw new Error('首次消息自动绑定 ownerOpenId 校验失败');
+      }
+    } finally {
+      try { if (fs.existsSync(tmpCfgPath)) fs.unlinkSync(tmpCfgPath); } catch (_) {}
+    }
+
     console.log('SELF_TEST_IMAGE_DOWNLOAD=OK');
     console.log('SELF_TEST_IMAGE_STAGING_AND_RECALL=OK');
     console.log('SELF_TEST_POST_PARSE=OK');
+    console.log('SELF_TEST_OWNER_AUTO_BIND=OK');
     console.log('BRIDGE_SELF_TEST_PASSED');
   } finally {
     mockServer.close();
