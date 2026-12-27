@@ -59,6 +59,12 @@ $rhBackup = Get-ChildItem -Path (Join-Path $root 'vendor\10RemoteHub') -Filter '
 if (-not $rhBackup -or $rhBackup.Length -lt 1000000) { throw '缺少仓库内置 10RemoteHub 安装包备份 (vendor\10RemoteHub)' }
 Write-Output ("REMOTEHUB_BACKUP_OK=" + $rhBackup.Name)
 
+$rhTpl = Join-Path $root 'vendor\10RemoteHub\remote-template-0416-0602.json'
+if (-not (Test-Path $rhTpl)) { throw "缺少默认遥控器模板: $rhTpl" }
+$rhTplJson = Get-Content $rhTpl -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($rhTplJson.format -ne '10remotehub.backup.v1' -or $rhTplJson.remotes.Count -lt 1) { throw '默认遥控器模板格式校验失败' }
+Write-Output ("REMOTEHUB_TEMPLATE_OK=" + $rhTplJson.remotes[0].name + " (buttons=" + $rhTplJson.remotes[0].profiles[0].buttons.Count + ")")
+
 if ($LiveFeishu) {
     Write-Output '========================================='
     Write-Output '附加项：执行飞书独立项目群自动建群与极简全文卡片实测 (--test)'

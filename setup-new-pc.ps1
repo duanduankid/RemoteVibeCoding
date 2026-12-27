@@ -13,6 +13,7 @@ param(
     [string]$MirrorAppSecret = '',
     [switch]$EnableAutoStart,
     [switch]$InstallRemoteHub,
+    [switch]$ImportRemoteTemplate,
     [switch]$ForceConfig,
     [switch]$SkipLaunch
 )
@@ -260,8 +261,47 @@ if ($InstallRemoteHub) {
     }
 
     if ($chosenInstaller -and (Test-Path $chosenInstaller)) {
-        Start-Process -FilePath $chosenInstaller
-        Write-Output 'REMOTEHUB_INSTALLER_LAUNCHED=OK'
+        Start-Process -FilePath $chosenInstaller -Wait
+        Write-Output 'REMOTEHUB_INSTALLER_FINISHED=OK'
+    }
+}
+
+# 自动查找本机已安装的 10remotehub-cli.exe，并将仓库内置的 0416:0602 模板导入为默认首选遥控器方案（已存在则自动跳过）
+$templatePath = Join-Path $root 'vendor\10RemoteHub\remote-template-0416-0602.json'
+if (Test-Path $templatePath) {
+    $rhCli = $null
+    $cmdCli = Get-Command '10remotehub-cli.exe' -ErrorAction SilentlyContinue
+    if ($cmdCli) {
+        $rhCli = $cmdCli.Source
+    } else {
+        $candidates = @(
+            'C:\Program Files\10RemoteHub\10remotehub-cli.exe',
+            'C:\Program Files (x86)\10RemoteHub\10remotehub-cli.exe',
+            (Join-Path $env:LOCALAPPDATA 'Programs\10RemoteHub\10remotehub-cli.exe'),
+            (Join-Path $env:LOCALAPPDATA '10RemoteHub\10remotehub-cli.exe'),
+            'D:\10RemoteHub\10remotehub-cli.exe',
+            'E:\10RemoteHub\10remotehub-cli.exe',
+            'F:\10RemoteHub\10remotehub-cli.exe'
+        )
+        foreach ($cand in $candidates) {
+            if (Test-Path $cand) { $rhCli = $cand; break }
+        }
+    }
+
+    if ($rhCli) {
+        $existingList = (& $rhCli --json remotes list 2>$null | Out-String)
+        if ($existingList -match '0416:0602' -or $existingList -match 'remote-1798299603888') {
+            Write-Output 'REMOTEHUB_TEMPLATE_STATUS=ALREADY_EXISTS_SKIPPED'
+        } else {
+            & $rhCli --json config import-backup --file $templatePath
+            if ($LASTEXITCODE -eq 0) {
+                Write-Output 'REMOTEHUB_TEMPLATE_IMPORTED=OK'
+            } else {
+                Write-Output 'REMOTEHUB_TEMPLATE_IMPORT_WARN=自动导入失败，请在 10RemoteHub 界面手动导入 vendor\10RemoteHub\remote-template-0416-0602.json'
+            }
+        }
+    } elseif ($ImportRemoteTemplate) {
+        Write-Output 'REMOTEHUB_CLI_NOT_FOUND=未检测到 10remotehub-cli.exe，请先完成 10RemoteHub 安装后再导入模板。'
     }
 }
 
