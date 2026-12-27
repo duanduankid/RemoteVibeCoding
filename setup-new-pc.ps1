@@ -1,0 +1,258 @@
+﻿# 新 Windows 电脑一键初始化脚本（方案 A：一机一专属主机器人 + 共用镜像机器人）
+# 支持双模式：
+# 1. 双击「一键初始化新电脑.bat」：交互式引导填写本机参数
+# 2. AI 自动化参数模式：传入 -MachineName / -AppId / -AppSecret 等参数非交互一次性完成全部配置
+
+param(
+    [switch]$NonInteractive,
+    [string]$MachineName = '',
+    [string]$AppId = '',
+    [string]$AppSecret = '',
+    [string]$OwnerOpenId = '',
+    [string]$MirrorAppId = '',
+    [string]$MirrorAppSecret = '',
+    [switch]$EnableAutoStart,
+    [switch]$InstallRemoteHub,
+    [switch]$ForceConfig,
+    [switch]$SkipLaunch
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$notifyDir = Join-Path $root 'notify'
+$configPath = Join-Path $notifyDir 'feishu-config.json'
+$examplePath = Join-Path $notifyDir 'feishu-config.example.json'
+
+Write-Output '====================================================='
+Write-Output 'RemoteVibeCoding 新 Windows 电脑一键初始化向导'
+Write-Output '====================================================='
+Write-Output ("项目目录: " + $root)
+
+# 步骤 1：检查 Node.js 与 Windows 内置 .NET 4 编译器
+Write-Output ''
+Write-Output '[1/7] 检查基础运行环境...'
+$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+if (-not $nodeCmd) {
+    throw '未检测到 Node.js，请先从 https://nodejs.org 安装 LTS 版本（或执行 winget install OpenJS.NodeJS.LTS）后再重新运行本脚本。'
+}
+Write-Output ("Node.js 版本: " + (& node -v))
+
+$cscPath = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path $cscPath)) {
+    throw "未找到 Windows 内置 .NET 4 编译器: $cscPath"
+}
+Write-Output 'Windows .NET 编译器检查通过。'
+
+# 步骤 2：安装飞书长连接 SDK 依赖
+Write-Output ''
+Write-Output '[2/7] 检查并安装飞书长连接依赖 (node_modules)...'
+$sdkDir = Join-Path $notifyDir 'node_modules\@larksuiteoapi\node-sdk'
+if (-not (Test-Path $sdkDir)) {
+    Push-Location $notifyDir
+    try {
+        & npm.cmd install
+        if ($LASTEXITCODE -ne 0) { throw 'npm install 失败，请检查网络连接。' }
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Output '飞书 SDK 依赖已就绪，跳过下载。'
+}
+
+# 步骤 3：编译本机桌面伴侣 AntigravityFocusNav.exe
+Write-Output ''
+Write-Output '[3/7] 编译桌面伴侣 AntigravityFocusNav.exe...'
+$pidFile = Join-Path $notifyDir '.feishu-bridge.pid'
+if (Test-Path $pidFile) {
+    $bp = (Get-Content $pidFile -Raw -ErrorAction SilentlyContinue).Trim()
+    if ($bp -match '^\d+$') { Stop-Process -Id ([int]$bp) -Force -ErrorAction SilentlyContinue }
+    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+}
+Get-Process -Name 'AntigravityFocusNav' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'AntigravityFocusNav.exe 编译失败。' }
+
+# 步骤 4：写入本机私有配置 feishu-config.json（每台电脑独立，绝不纳入 Git）
+Write-Output ''
+Write-Output '[4/7] 配置本机专属飞书机器人凭证...'
+$hasParamCreds = (-not [string]::IsNullOrWhiteSpace($AppId)) -and (-not [string]::IsNullOrWhiteSpace($AppSecret))
+$needWriteConfig = $true
+
+if ((Test-Path $configPath) -and (-not $ForceConfig) -and (-not $hasParamCreds)) {
+    if ($NonInteractive) {
+        $needWriteConfig = $false
+        Write-Output '检测到已有 feishu-config.json，非交互模式下保持原配置不变。'
+    } else {
+        $ans = Read-Host '检测到本机已有 notify\feishu-config.json，是否重新配置？(y/N，默认 N 保留现有配置)'
+        if ($ans -notin @('y', 'Y', 'yes', 'YES')) {
+            $needWriteConfig = $false
+        }
+    }
+}
+
+if ($needWriteConfig) {
+    if (-not $hasParamCreds) {
+        if ($NonInteractive) {
+            throw '非交互模式下缺少 notify\feishu-config.json 且未传入 -AppId / -AppSecret 参数。'
+        }
+        Write-Output '提示：请先在飞书个人版后台为本电脑建好专属主机器人，镜像机器人「我（电脑端）」可全机共用。'
+        if ([string]::IsNullOrWhiteSpace($MachineName)) {
+            $MachineName = (Read-Host '1) 本电脑标识名称（例如 公司 / 家里 / 笔记本，留空则不加机器前缀）').Trim()
+        }
+        $AppId = (Read-Host '2) 本电脑专属主机器人 App ID（例如 cli_xxxxxxxx）').Trim()
+        $AppSecret = (Read-Host '3) 本电脑专属主机器人 App Secret').Trim()
+
+        if ([string]::IsNullOrWhiteSpace($OwnerOpenId)) {
+            $OwnerOpenId = (Read-Host '4) 你的飞书个人 Open ID（例如 ou_xxxxxxxx）').Trim()
+        }
+
+        if ([string]::IsNullOrWhiteSpace($MirrorAppId)) {
+            $MirrorAppId = (Read-Host '5) 共用镜像机器人「我（电脑端）」App ID（例如 cli_xxxxxxxx，可留空）').Trim()
+        }
+
+        if ([string]::IsNullOrWhiteSpace($MirrorAppSecret)) {
+            $MirrorAppSecret = (Read-Host '6) 共用镜像机器人「我（电脑端）」App Secret（可留空稍后补填）').Trim()
+        }
+    } elseif ([string]::IsNullOrWhiteSpace($OwnerOpenId) -and (-not (Test-Path $configPath))) {
+        throw '非交互首次初始化时必须传入 -OwnerOpenId 参数（你的飞书个人 ou_xxx）。'
+    }
+
+    $env:SETUP_CFG_PATH = $configPath
+    $env:SETUP_EXAMPLE_PATH = $examplePath
+    $env:SETUP_MACHINE_NAME = $MachineName.Trim()
+    $env:SETUP_APP_ID = $AppId.Trim()
+    $env:SETUP_APP_SECRET = $AppSecret.Trim()
+    $env:SETUP_OWNER_ID = $OwnerOpenId.Trim()
+    $env:SETUP_MIRROR_ID = $MirrorAppId.Trim()
+    $env:SETUP_MIRROR_SECRET = $MirrorAppSecret.Trim()
+
+    $cfgJs = @'
+const fs = require('fs');
+const cfgPath = process.env.SETUP_CFG_PATH;
+const exPath = process.env.SETUP_EXAMPLE_PATH;
+const prev = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, '')) : {};
+const base = fs.existsSync(exPath) ? JSON.parse(fs.readFileSync(exPath, 'utf8').replace(/^\uFEFF/, '')) : {};
+const prevMirrorSecret = (prev.mirrorBot && prev.mirrorBot.appSecret) || '';
+const out = Object.assign({}, base, prev, {
+  enabled: true,
+  mode: 'project_group',
+  machineName: process.env.SETUP_MACHINE_NAME || '',
+  appId: process.env.SETUP_APP_ID || prev.appId || '',
+  appSecret: process.env.SETUP_APP_SECRET || prev.appSecret || '',
+  ownerOpenId: process.env.SETUP_OWNER_ID || prev.ownerOpenId || '',
+  groupNamePrefix: base.groupNamePrefix || '项目 · ',
+  onlyWhenFullyIdle: true,
+  mirrorBot: {
+    appId: process.env.SETUP_MIRROR_ID || (prev.mirrorBot && prev.mirrorBot.appId) || '',
+    appSecret: process.env.SETUP_MIRROR_SECRET || prevMirrorSecret,
+  },
+});
+fs.writeFileSync(cfgPath, JSON.stringify(out, null, 2) + '\n', 'utf8');
+console.log('FEISHU_CONFIG_WRITTEN=OK');
+'@
+    $cfgJs | & node
+    if ($LASTEXITCODE -ne 0) { throw '写入 feishu-config.json 失败。' }
+
+    Remove-Item Env:SETUP_CFG_PATH, Env:SETUP_EXAMPLE_PATH, Env:SETUP_MACHINE_NAME, Env:SETUP_APP_ID, Env:SETUP_APP_SECRET, Env:SETUP_OWNER_ID, Env:SETUP_MIRROR_ID, Env:SETUP_MIRROR_SECRET -ErrorAction SilentlyContinue
+}
+
+# 步骤 5：安全合并写入本机 Antigravity 全局 hooks.json（保留其他已有 Hook 配置）
+Write-Output ''
+Write-Output '[5/7] 写入 Antigravity 全局 Hook (PreInvocation + Stop)...'
+$hooksPath = Join-Path $env:USERPROFILE '.gemini\config\hooks.json'
+$notifyScript = Join-Path $notifyDir 'feishu-notify.js'
+$env:SETUP_HOOKS_PATH = $hooksPath
+$env:SETUP_NOTIFY_SCRIPT = $notifyScript
+
+$hookJs = @'
+const fs = require('fs');
+const path = require('path');
+const hooksPath = process.env.SETUP_HOOKS_PATH;
+const notifyScript = process.env.SETUP_NOTIFY_SCRIPT;
+const dir = path.dirname(hooksPath);
+if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+let data = {};
+if (fs.existsSync(hooksPath)) {
+  try {
+    data = JSON.parse(fs.readFileSync(hooksPath, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (_) {
+    data = {};
+  }
+}
+const q = String.fromCharCode(34);
+const cmd = 'node ' + q + notifyScript + q;
+data['feishu-project-notify'] = {
+  PreInvocation: [{ command: cmd }],
+  Stop: [{ command: cmd }],
+};
+fs.writeFileSync(hooksPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+console.log('GLOBAL_HOOKS_UPDATED=' + hooksPath);
+'@
+$hookJs | & node
+if ($LASTEXITCODE -ne 0) { throw '更新全局 hooks.json 失败。' }
+Remove-Item Env:SETUP_HOOKS_PATH, Env:SETUP_NOTIFY_SCRIPT -ErrorAction SilentlyContinue
+
+# 步骤 6：开机自启与可选下载 10RemoteHub 安装包
+Write-Output ''
+Write-Output '[6/7] 配置开机自启与可选遥控器软件...'
+$doAutoStart = $EnableAutoStart.IsPresent
+if ((-not $doAutoStart) -and (-not $NonInteractive)) {
+    $autoAns = Read-Host '是否将 AntigravityFocusNav 设为本机开机自动启动？(Y/n，默认 Y)'
+    if ($autoAns -notin @('n', 'N', 'no', 'NO')) { $doAutoStart = $true }
+}
+if ($doAutoStart) {
+    $runReg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $exePath = Join-Path $root 'AntigravityFocusNav.exe'
+    Set-ItemProperty -Path $runReg -Name 'AntigravityFocusNav' -Value ('"' + $exePath + '"')
+    Write-Output 'AUTOSTART_ENABLED=OK'
+}
+
+if ($InstallRemoteHub) {
+    $rhInstaller = Join-Path $env:USERPROFILE 'Downloads\10RemoteHub-1.1.5-win-x64-Setup.exe'
+    if (-not (Test-Path $rhInstaller)) {
+        Write-Output '正在下载 10RemoteHub v1.1.5 安装程序...'
+        $urls = @(
+            'https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v1.1.5/10RemoteHub-1.1.5-win-x64-Setup.exe',
+            'https://gh-proxy.com/https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v1.1.5/10RemoteHub-1.1.5-win-x64-Setup.exe'
+        )
+        $downloaded = $false
+        foreach ($u in $urls) {
+            try {
+                Invoke-WebRequest -Uri $u -OutFile $rhInstaller -UseBasicParsing -TimeoutSec 60
+                if ((Test-Path $rhInstaller) -and ((Get-Item $rhInstaller).Length -gt 1000000)) {
+                    $downloaded = $true
+                    break
+                }
+            } catch {}
+        }
+        if (-not $downloaded) {
+            Write-Output 'REMOTEHUB_DOWNLOAD_WARN=下载失败，请手动访问 https://github.com/yizhixiaoheigou/10RemoteHub/releases 下载安装。'
+        } else {
+            Write-Output ('REMOTEHUB_DOWNLOADED=' + $rhInstaller)
+        }
+    } else {
+        Write-Output ('REMOTEHUB_INSTALLER_READY=' + $rhInstaller)
+    }
+    if (Test-Path $rhInstaller) {
+        Start-Process -FilePath $rhInstaller
+        Write-Output 'REMOTEHUB_INSTALLER_LAUNCHED=OK'
+    }
+}
+
+# 步骤 7：执行全套离线自测并脱离终端启动桌面伴侣与飞书长连接
+Write-Output ''
+Write-Output '[7/7] 运行全项目离线自测并启动常驻服务...'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'run-tests.ps1')
+if ($LASTEXITCODE -ne 0) { throw '离线自测未通过，请根据上方提示排查后再启动。' }
+
+if (-not $SkipLaunch) {
+    Start-Process -FilePath 'explorer.exe' -ArgumentList (Join-Path $root 'AntigravityFocusNav.exe')
+    Start-Sleep -Seconds 3
+    Write-Output 'COMPANION_LAUNCHED=OK'
+}
+
+Write-Output ''
+Write-Output '====================================================='
+Write-Output 'SETUP_NEW_PC_COMPLETED'
+Write-Output '====================================================='

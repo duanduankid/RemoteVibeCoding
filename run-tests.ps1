@@ -1,0 +1,66 @@
+﻿# 全项目自动化测试脚本：覆盖编译构建、框选导航只读自检、飞书离线自测、Hook 契约与可选实机推送
+param(
+    [switch]$LiveFeishu
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+Write-Output '========================================='
+Write-Output '1/4 编译 AntigravityFocusNav.exe'
+Write-Output '========================================='
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')
+if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+
+Write-Output '========================================='
+Write-Output '2/4 运行左侧框选导航只读自检 (--self-test)'
+Write-Output '========================================='
+$tmpOut = Join-Path $root 'selftest.tmp.log'
+$tmpErr = Join-Path $root 'selftest.err.log'
+$p = Start-Process -FilePath (Join-Path $root 'AntigravityFocusNav.exe') -ArgumentList '--self-test' -NoNewWindow -Wait -PassThru -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+Get-Content $tmpOut -Encoding UTF8
+$errText = Get-Content $tmpErr -Raw -ErrorAction SilentlyContinue
+Remove-Item $tmpOut, $tmpErr -Force -ErrorAction SilentlyContinue
+if ($errText) { Write-Output ("STDERR=" + $errText) }
+if ($p.ExitCode -ne 0) { throw "AntigravityFocusNav 自检失败，退出码=$($p.ExitCode)" }
+
+Write-Output '========================================='
+Write-Output '3/4 运行飞书推送与图片暂存桥接全路径离线自测'
+Write-Output '========================================='
+$feishuScript = Join-Path $root 'notify\feishu-notify.js'
+& node $feishuScript --self-test
+if ($LASTEXITCODE -ne 0) { throw '飞书通知离线自测失败' }
+$bridgeScript = Join-Path $root 'notify\feishu-bridge.js'
+& node $bridgeScript --self-test
+if ($LASTEXITCODE -ne 0) { throw '飞书桥接图片暂存离线自测失败' }
+
+Write-Output '========================================='
+Write-Output '4/4 校验全局 hooks.json、agy CLI 与飞书长连接桥接状态'
+Write-Output '========================================='
+$hooksPath = Join-Path $env:USERPROFILE '.gemini\config\hooks.json'
+if (-not (Test-Path $hooksPath)) { throw "未找到全局 hooks.json: $hooksPath" }
+$hooksJson = Get-Content $hooksPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($null -eq $hooksJson.'feishu-project-notify') { throw 'hooks.json 缺少 feishu-project-notify 节点' }
+Write-Output ("GLOBAL_HOOK_OK=" + $hooksJson.'feishu-project-notify'.Stop[0].command)
+
+$cfgPath = Join-Path $root 'notify\feishu-config.json'
+$cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$secretOk = ([string]$cfg.appSecret).Trim().Length -gt 8 -and (-not ([string]$cfg.appSecret).Contains('填入'))
+Write-Output ("FEISHU_CONFIG_STATUS: mode=$($cfg.mode) enabled=$($cfg.enabled) secretReady=$secretOk ownerReady=$([string]$cfg.ownerOpenId -like 'ou_*')")
+
+$agyPath = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
+if (Test-Path $agyPath) {
+    Write-Output ("AGY_CLI_VERSION=" + (& $agyPath --version))
+} else {
+    Write-Output 'AGY_CLI_STATUS=NOT_INSTALLED (桌面端直连模式无需安装 agy CLI)'
+}
+
+if ($LiveFeishu) {
+    Write-Output '========================================='
+    Write-Output '附加项：执行飞书独立项目群自动建群与极简全文卡片实测 (--test)'
+    Write-Output '========================================='
+    & node $feishuScript --test
+    if ($LASTEXITCODE -ne 0) { throw '飞书实机测试失败' }
+}
+
+Write-Output 'ALL_PROJECT_TESTS_PASSED'

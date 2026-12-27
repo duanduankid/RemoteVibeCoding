@@ -1,0 +1,27 @@
+# 本机私有凭证（每台电脑独立配置，严禁同步或上传）
+notify/feishu-config.json
+
+# 本地个人对话与变更记录文档（含个人群 ID 与本机路径，仅保留在本地不公开上传）
+AI记录文档/
+
+# 本机运行时状态、缓存、暂存图片与日志（严禁跨机同步）
+notify/.feishu-bridge.pid
+notify/.feishu-conv-threads.json
+notify/.feishu-inflight-turn.json
+notify/.feishu-pending-desktop.json
+notify/.feishu-project-chats.json
+notify/.feishu-staged-images.json
+notify/.feishu-sync-ledger.json
+notify/.feishu-token.json
+notify/.feishu-turn-watch.json
+notify/.last-notify.json
+notify/inflight/
+notify/staged-images/
+notify/*.log
+notify/node_modules/
+
+# 本地编译产物与临时运行日志（新电脑通过一键初始化脚本自动编译）
+AntigravityFocusNav.exe
+runtime.log
+*.tmp.log
+*.err.log
