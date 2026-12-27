@@ -207,33 +207,60 @@ if ($doAutoStart) {
 }
 
 if ($InstallRemoteHub) {
-    $rhInstaller = Join-Path $env:USERPROFILE 'Downloads\10RemoteHub-1.1.5-win-x64-Setup.exe'
-    if (-not (Test-Path $rhInstaller)) {
-        Write-Output '正在下载 10RemoteHub v1.1.5 安装程序...'
+    $vendorDir = Join-Path $root 'vendor\10RemoteHub'
+    $bundledFile = Get-ChildItem -Path $vendorDir -Filter '10RemoteHub-*-win-x64-Setup.exe' -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    $bundledVer = [version]'0.0.0'
+    if ($bundledFile -and ($bundledFile.Name -match '10RemoteHub-(\d+\.\d+\.\d+)-win-x64-Setup\.exe')) {
+        $bundledVer = [version]$Matches[1]
+    }
+
+    $chosenInstaller = ''
+    $upstreamVer = $null
+    $upstreamTag = ''
+
+    # 优先检测上游 GitHub Releases 最新版本；有比仓库内置版本更新的正式版时优先下载，否则或上游不可用时直接用仓库备份
+    try {
+        $resp = Invoke-WebRequest -Uri 'https://github.com/yizhixiaoheigou/10RemoteHub/releases/latest' -MaximumRedirection 5 -UseBasicParsing -TimeoutSec 10
+        $finalUrl = $resp.BaseResponse.ResponseUri.AbsoluteUri
+        if ($finalUrl -match '/releases/tag/v?(\d+\.\d+\.\d+)$') {
+            $upstreamVer = [version]$Matches[1]
+            $upstreamTag = $Matches[1]
+            Write-Output ("REMOTEHUB_UPSTREAM_VERSION=v" + $upstreamTag + " | BUNDLED_VERSION=v" + $bundledVer.ToString())
+        }
+    } catch {
+        Write-Output 'REMOTEHUB_UPSTREAM_UNREACHABLE=将直接回退使用仓库内置备份版本'
+    }
+
+    if ($upstreamVer -and ($upstreamVer -gt $bundledVer)) {
+        $dlFile = Join-Path $env:USERPROFILE ("Downloads\10RemoteHub-" + $upstreamTag + "-win-x64-Setup.exe")
+        Write-Output ("发现上游更新版本 v" + $upstreamTag + "，正在优先下载...")
         $urls = @(
-            'https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v1.1.5/10RemoteHub-1.1.5-win-x64-Setup.exe',
-            'https://gh-proxy.com/https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v1.1.5/10RemoteHub-1.1.5-win-x64-Setup.exe'
+            ("https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v" + $upstreamTag + "/10RemoteHub-" + $upstreamTag + "-win-x64-Setup.exe"),
+            ("https://gh-proxy.com/https://github.com/yizhixiaoheigou/10RemoteHub/releases/download/v" + $upstreamTag + "/10RemoteHub-" + $upstreamTag + "-win-x64-Setup.exe")
         )
-        $downloaded = $false
         foreach ($u in $urls) {
             try {
-                Invoke-WebRequest -Uri $u -OutFile $rhInstaller -UseBasicParsing -TimeoutSec 60
-                if ((Test-Path $rhInstaller) -and ((Get-Item $rhInstaller).Length -gt 1000000)) {
-                    $downloaded = $true
+                Invoke-WebRequest -Uri $u -OutFile $dlFile -UseBasicParsing -TimeoutSec 60
+                if ((Test-Path $dlFile) -and ((Get-Item $dlFile).Length -gt 1000000)) {
+                    $chosenInstaller = $dlFile
+                    Write-Output ('REMOTEHUB_DOWNLOADED_LATEST=' + $dlFile)
                     break
                 }
             } catch {}
         }
-        if (-not $downloaded) {
-            Write-Output 'REMOTEHUB_DOWNLOAD_WARN=下载失败，请手动访问 https://github.com/yizhixiaoheigou/10RemoteHub/releases 下载安装。'
-        } else {
-            Write-Output ('REMOTEHUB_DOWNLOADED=' + $rhInstaller)
-        }
-    } else {
-        Write-Output ('REMOTEHUB_INSTALLER_READY=' + $rhInstaller)
     }
-    if (Test-Path $rhInstaller) {
-        Start-Process -FilePath $rhInstaller
+
+    if (-not $chosenInstaller) {
+        if ($bundledFile -and (Test-Path $bundledFile.FullName)) {
+            $chosenInstaller = $bundledFile.FullName
+            Write-Output ('REMOTEHUB_USING_REPO_BACKUP=' + $chosenInstaller)
+        } else {
+            Write-Output 'REMOTEHUB_INSTALLER_WARN=上游下载失败且未找到仓库内置备份，请手动安装 10RemoteHub。'
+        }
+    }
+
+    if ($chosenInstaller -and (Test-Path $chosenInstaller)) {
+        Start-Process -FilePath $chosenInstaller
         Write-Output 'REMOTEHUB_INSTALLER_LAUNCHED=OK'
     }
 }

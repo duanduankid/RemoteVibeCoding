@@ -55,6 +55,10 @@ if (Test-Path $agyPath) {
     Write-Output 'AGY_CLI_STATUS=NOT_INSTALLED (桌面端直连模式无需安装 agy CLI)'
 }
 
+$rhBackup = Get-ChildItem -Path (Join-Path $root 'vendor\10RemoteHub') -Filter '10RemoteHub-*-win-x64-Setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $rhBackup -or $rhBackup.Length -lt 1000000) { throw '缺少仓库内置 10RemoteHub 安装包备份 (vendor\10RemoteHub)' }
+Write-Output ("REMOTEHUB_BACKUP_OK=" + $rhBackup.Name)
+
 if ($LiveFeishu) {
     Write-Output '========================================='
     Write-Output '附加项：执行飞书独立项目群自动建群与极简全文卡片实测 (--test)'

@@ -29,7 +29,7 @@
    Push-Location D:\RemoteVibeCoding\notify; npm.cmd install; Pop-Location
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\RemoteVibeCoding\build.ps1"
    ```
-4. 若用户提到也需要遥控器，下载并拉起 `10RemoteHub v1.1.5` 安装包（或在阶段 3 追加 `-InstallRemoteHub`）。
+4. 若用户提到也需要遥控器，在阶段 3 追加 `-InstallRemoteHub` 参数即可：脚本会自动探测上游 `yizhixiaoheigou/10RemoteHub` 是否有比仓库内置版更新的正式版（有更新版优先下载最新版；若无更新、网络异常或上游下架则自动无缝使用本仓库 `vendor\10RemoteHub\` 内置备份安装包）。
 
 ### 阶段 2：通过浏览器自动配置飞书机器人（仅扫码与复制密钥时请用户协助）
 使用浏览器工具打开 `https://open.feishu.cn/app`：
