@@ -1,0 +1,16 @@
+{
+  "host": "0.0.0.0",
+  "port": 18790,
+  "publicUrl": "https://hub.你的域名",
+  "passcodeSalt": "由 node -e 生成的16字节随机十六进制盐",
+  "passcodeHash": "由 hub-server.js 的 hashPasscode(口令, salt) 生成的 scrypt 哈希",
+  "sessionSecret": "32字节随机十六进制会话签名密钥",
+  "agentToken": "32字节随机十六进制电脑端 WebSocket 鉴权令牌",
+  "feishu": {
+    "enabled": true,
+    "apiBase": "https://open.feishu.cn",
+    "appId": "填入单一飞书提醒机器人的 App ID（例如 cli_xxxxxxxx）",
+    "appSecret": "填入单一飞书提醒机器人的 App Secret",
+    "ownerOpenId": "填入你的个人飞书 Open ID（例如 ou_xxxxxxxx）"
+  }
+}

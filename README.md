@@ -40,3 +40,12 @@ Windows 桌面端 Antigravity 遥控器辅助导航 + **RemoteVibeHub 三层多�
 > 帮我按 `D:\RemoteVibeCoding\AI-DEPLOY.md` 的场景二，拉取最新代码并完成 `RemoteVibeCoding` 的更新重启（保留本机配置）。
 
 也可以直接双击目录里的 **`一键更新.bat`**。
+
+---
+
+## 详细技术与部署文档
+
+- **多电脑与小主机部署指南**：`多电脑部署与同步指南.md`
+- **完整架构、功能清单与移植说明**：`docs/ARCHITECTURE_AND_MIGRATION.md`
+- **新电脑 AI 全自动执行手册**：`AI-DEPLOY.md`
+- **中枢服务端配置模板**：`hub/hub-config.example.json`

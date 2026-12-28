@@ -103,25 +103,41 @@ if ((Test-Path $configPath) -and (-not $ForceConfig) -and (-not $hasParamCreds))
 if ($needWriteConfig) {
     if (-not $hasParamCreds) {
         if ($NonInteractive) {
-            throw '非交互模式下缺少 notify\feishu-config.json 且未传入 -AppId / -AppSecret 参数。'
+            throw '非交互模式下缺少 notify\feishu-config.json 且未传入 -HubWsUrl/-HubAgentToken 或 -AppId/-AppSecret 参数。'
         }
-        Write-Output '提示：请先在飞书个人版后台为本电脑建好专属主机器人，镜像机器人「我（电脑端）」可全机共用。'
-        if ([string]::IsNullOrWhiteSpace($MachineName)) {
-            $MachineName = (Read-Host '1) 本电脑标识名称（例如 公司 / 家里 / 笔记本，留空则不加机器前缀）').Trim()
-        }
-        $AppId = (Read-Host '2) 本电脑专属主机器人 App ID（例如 cli_xxxxxxxx）').Trim()
-        $AppSecret = (Read-Host '3) 本电脑专属主机器人 App Secret').Trim()
+        Write-Output '请选择接入模式：'
+        Write-Output '  [1] RemoteVibeHub 中枢模式（推荐：零新建飞书机器人，只需中枢地址与令牌）'
+        Write-Output '  [2] 传统纯飞书多群模式（无需小主机，需在飞书后台新建本机主机器人）'
+        $modeChoice = (Read-Host '请输入模式编号 (默认 1)').Trim()
+        if ([string]::IsNullOrWhiteSpace($modeChoice) -or $modeChoice -eq '1') {
+            if ([string]::IsNullOrWhiteSpace($MachineName)) {
+                $MachineName = (Read-Host '1) 本电脑显示名称（例如 公司 / 家里 / 笔记本）').Trim()
+            }
+            if ([string]::IsNullOrWhiteSpace($HubMachineId)) {
+                $HubMachineId = (Read-Host '2) 本电脑英文标识（例如 office / home / laptop，留空自动生成）').Trim()
+            }
+            $HubWsUrl = (Read-Host '3) 家庭小主机中枢 WebSocket 地址（例如 wss://hub.你的域名/ws/agent）').Trim()
+            $HubAgentToken = (Read-Host '4) 家庭小主机中枢 agentToken').Trim()
+            $DisableLegacyFeishuGroups = [System.Management.Automation.SwitchParameter]::Present
+        } else {
+            Write-Output '提示：请先在飞书个人版后台为本电脑建好专属主机器人，镜像机器人「我（电脑端）」可全机共用。'
+            if ([string]::IsNullOrWhiteSpace($MachineName)) {
+                $MachineName = (Read-Host '1) 本电脑标识名称（例如 公司 / 家里 / 笔记本，留空则不加机器前缀）').Trim()
+            }
+            $AppId = (Read-Host '2) 本电脑专属主机器人 App ID（例如 cli_xxxxxxxx）').Trim()
+            $AppSecret = (Read-Host '3) 本电脑专属主机器人 App Secret').Trim()
 
-        if ([string]::IsNullOrWhiteSpace($OwnerOpenId)) {
-            $OwnerOpenId = (Read-Host '4) 你的飞书个人 Open ID（可留空，启动后给新机器人发任意一句话自动绑定）').Trim()
-        }
+            if ([string]::IsNullOrWhiteSpace($OwnerOpenId)) {
+                $OwnerOpenId = (Read-Host '4) 你的飞书个人 Open ID（可留空，启动后给新机器人发任意一句话自动绑定）').Trim()
+            }
 
-        if ([string]::IsNullOrWhiteSpace($MirrorAppId)) {
-            $MirrorAppId = (Read-Host '5) 共用镜像机器人「我（电脑端）」App ID（例如 cli_xxxxxxxx，可留空）').Trim()
-        }
+            if ([string]::IsNullOrWhiteSpace($MirrorAppId)) {
+                $MirrorAppId = (Read-Host '5) 共用镜像机器人「我（电脑端）」App ID（例如 cli_xxxxxxxx，可留空）').Trim()
+            }
 
-        if ([string]::IsNullOrWhiteSpace($MirrorAppSecret)) {
-            $MirrorAppSecret = (Read-Host '6) 共用镜像机器人「我（电脑端）」App Secret（可留空稍后补填）').Trim()
+            if ([string]::IsNullOrWhiteSpace($MirrorAppSecret)) {
+                $MirrorAppSecret = (Read-Host '6) 共用镜像机器人「我（电脑端）」App Secret（可留空稍后补填）').Trim()
+            }
         }
     }
 
