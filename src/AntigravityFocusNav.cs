@@ -906,6 +906,73 @@ namespace RemoteVibeCoding
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "notify", ".feishu-bridge.pid");
         }
 
+        // 获取 RemoteVibeHub 代理脚本与 PID 文件路径
+        private static string GetHubAgentScriptPath()
+        {
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "notify", "hub-agent.js");
+        }
+
+        private static string GetHubAgentPidPath()
+        {
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "notify", ".hub-agent.pid");
+        }
+
+        // 检查 RemoteVibeHub 代理进程当前是否存活
+        private static int GetRunningHubAgentPid()
+        {
+            try
+            {
+                string pidPath = GetHubAgentPidPath();
+                if (!File.Exists(pidPath)) return 0;
+                int pid;
+                if (!int.TryParse(File.ReadAllText(pidPath, Encoding.UTF8).Trim(), out pid) || pid <= 0) return 0;
+                using (Process p = Process.GetProcessById(pid))
+                {
+                    if (!p.HasExited && string.Equals(p.ProcessName, "node", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return pid;
+                    }
+                }
+            }
+            catch
+            {
+                // 进程已退出时返回 0
+            }
+            return 0;
+        }
+
+        // 只读检查配置中是否启用了 RemoteVibeHub 代理（不解析密钥）
+        private static bool IsHubAgentConfiguredEnabled()
+        {
+            try
+            {
+                string path = GetFeishuConfigPath();
+                if (!File.Exists(path)) return false;
+                string text = File.ReadAllText(path, Encoding.UTF8);
+                return Regex.IsMatch(text, "\"hub\"\\s*:\\s*\\{[\\s\\S]*?\"enabled\"\\s*:\\s*true", RegexOptions.IgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        // 只读检查是否保留旧版飞书多群长连接（默认 true 兼容过渡期）
+        private static bool IsLegacyFeishuGroupEnabled()
+        {
+            try
+            {
+                string path = GetFeishuConfigPath();
+                if (!File.Exists(path)) return true;
+                string text = File.ReadAllText(path, Encoding.UTF8);
+                return !Regex.IsMatch(text, "\"legacyFeishuGroupSync\"\\s*:\\s*false", RegexOptions.IgnoreCase);
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
         // 检查飞书双向桥接守护进程当前是否存活
         private static int GetRunningBridgePid()
         {
@@ -930,12 +997,66 @@ namespace RemoteVibeCoding
             return 0;
         }
 
-        // 托盘启动时，若飞书通知已开启且桥接进程未运行，则自动在后台无黑框拉起长连接桥接
+        // 托盘启动时，按配置分别在后台无黑框拉起旧版飞书长连接桥接与新版 RemoteVibeHub 代理
         private void EnsureBridgeStartedOnLaunch()
         {
-            if (ReadFeishuEnabledFlag() && GetRunningBridgePid() == 0 && File.Exists(GetBridgeScriptPath()))
+            if (ReadFeishuEnabledFlag() && IsLegacyFeishuGroupEnabled() && GetRunningBridgePid() == 0 && File.Exists(GetBridgeScriptPath()))
             {
                 StartBridgeProcess();
+            }
+            if (IsHubAgentConfiguredEnabled() && GetRunningHubAgentPid() == 0 && File.Exists(GetHubAgentScriptPath()))
+            {
+                StartHubAgentProcess();
+            }
+        }
+
+        // 无黑框启动 RemoteVibeHub 代理进程
+        private static bool StartHubAgentProcess()
+        {
+            try
+            {
+                string scriptPath = GetHubAgentScriptPath();
+                if (!File.Exists(scriptPath)) return false;
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "node",
+                    Arguments = "\"" + scriptPath + "\"",
+                    WorkingDirectory = Path.GetDirectoryName(scriptPath),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                Process.Start(psi);
+                AppLog.Write("HUB_AGENT_STARTED_BY_TRAY");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("HUB_AGENT_START_ERR " + ex.Message);
+                return false;
+            }
+        }
+
+        // 停止正在运行的 RemoteVibeHub 代理进程
+        private static void StopHubAgentProcess()
+        {
+            try
+            {
+                int pid = GetRunningHubAgentPid();
+                if (pid > 0)
+                {
+                    using (Process p = Process.GetProcessById(pid))
+                    {
+                        p.Kill();
+                    }
+                    AppLog.Write("HUB_AGENT_STOPPED pid=" + pid);
+                }
+                string pidPath = GetHubAgentPidPath();
+                if (File.Exists(pidPath)) File.Delete(pidPath);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write("HUB_AGENT_STOP_ERR " + ex.Message);
             }
         }
 
@@ -1218,6 +1339,7 @@ namespace RemoteVibeCoding
         {
             DeactivateNavigation(false);
             StopBridgeProcess();
+            StopHubAgentProcess();
             NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID_ALT_Q);
             NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID_CTRL_ALT_G);
             _trayIcon.Visible = false;

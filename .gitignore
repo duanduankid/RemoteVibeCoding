@@ -18,7 +18,16 @@ notify/.last-notify.json
 notify/inflight/
 notify/staged-images/
 notify/*.log
+notify/.hub-agent.pid
+notify/.hub-conv-index.json
 notify/node_modules/
+
+# 自托管小主机 Hub 的本机私有配置、数据与依赖（绝不上传）
+hub/hub-config.json
+hub/data/
+hub/node_modules/
+hub/*.log
+hub/.st-hub-tmp/
 
 # 本地编译产物与临时运行日志（新电脑通过一键初始化脚本自动编译）
 AntigravityFocusNav.exe

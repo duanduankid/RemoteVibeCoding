@@ -1,0 +1,10 @@
+{
+  "name": "remote-vibe-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "家庭小主机自托管 RemoteVibeHub 服务端（三层电脑-项目-子页移动工作台 + 飞书单聊 AppLink 强提醒）",
+  "main": "hub-server.js",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

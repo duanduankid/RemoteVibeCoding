@@ -19,11 +19,13 @@ try {
     Pop-Location
 }
 
-# 2. 按需补齐 Node 依赖
-Write-Output '[2/5] 检查飞书长连接依赖...'
+# 2. 按需补齐 Node 依赖（飞书 SDK 与 RemoteVibeHub ws 依赖）
+Write-Output '[2/5] 检查 Node 运行依赖...'
 Push-Location $notifyDir
 try {
-    if (-not (Test-Path (Join-Path $notifyDir 'node_modules\@larksuiteoapi\node-sdk'))) {
+    $hasLark = Test-Path (Join-Path $notifyDir 'node_modules\@larksuiteoapi\node-sdk')
+    $hasWs = Test-Path (Join-Path $notifyDir 'node_modules\ws')
+    if ((-not $hasLark) -or (-not $hasWs)) {
         & npm.cmd install
         if ($LASTEXITCODE -ne 0) { throw 'npm install 失败。' }
     } else {
@@ -36,10 +38,13 @@ try {
 # 3. 停止旧常驻进程（严禁删除 notify\inflight 与会话映射文件）
 Write-Output '[3/5] 停止旧版本常驻进程...'
 $pidFile = Join-Path $notifyDir '.feishu-bridge.pid'
-if (Test-Path $pidFile) {
-    $bp = (Get-Content $pidFile -Raw -ErrorAction SilentlyContinue).Trim()
-    if ($bp -match '^\d+$') { Stop-Process -Id ([int]$bp) -Force -ErrorAction SilentlyContinue }
-    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+$hubPidFile = Join-Path $notifyDir '.hub-agent.pid'
+foreach ($pf in @($pidFile, $hubPidFile)) {
+    if (Test-Path $pf) {
+        $bp = (Get-Content $pf -Raw -ErrorAction SilentlyContinue).Trim()
+        if ($bp -match '^\d+$') { Stop-Process -Id ([int]$bp) -Force -ErrorAction SilentlyContinue }
+        Remove-Item $pf -Force -ErrorAction SilentlyContinue
+    }
 }
 Get-Process -Name 'AntigravityFocusNav' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 600
@@ -84,5 +89,9 @@ Write-Output ("NAV_PIDS=" + (($nav | ForEach-Object { $_.Id }) -join ','))
 if (Test-Path $pidFile) {
     $newBp = (Get-Content $pidFile -Raw -ErrorAction SilentlyContinue).Trim()
     Write-Output ("BRIDGE_PID=" + $newBp)
+}
+if (Test-Path $hubPidFile) {
+    $newHp = (Get-Content $hubPidFile -Raw -ErrorAction SilentlyContinue).Trim()
+    Write-Output ("HUB_AGENT_PID=" + $newHp)
 }
 Write-Output 'UPDATE_COMPLETED_OK'

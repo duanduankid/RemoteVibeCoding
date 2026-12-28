@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1115" />
+  <title>RemoteVibeHub</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- 口令登录遮罩 -->
+  <div id="login-view" class="login-view hidden">
+    <div class="login-card">
+      <div class="login-brand">RemoteVibeHub</div>
+      <div class="login-sub">多电脑 Antigravity 移动工作台</div>
+      <form id="login-form">
+        <input id="login-passcode" type="password" placeholder="请输入访问口令" autocomplete="current-password" required />
+        <button id="login-submit" type="submit">进入工作台</button>
+      </form>
+      <div id="login-error" class="login-error hidden"></div>
+    </div>
+  </div>
+
+  <!-- 主工作台 -->
+  <div id="app-view" class="app-shell hidden">
+    <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
+    <!-- 左侧三层导航栏（电脑 -> 项目 -> 项目子页） -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <span class="brand-title">RemoteVibeHub</span>
+          <div class="top-actions">
+            <button id="btn-theme" class="icon-btn" title="切换浅色/深色主题">主题</button>
+            <button id="btn-logout" class="icon-btn" title="退出登录">退出</button>
+          </div>
+        </div>
+
+        <!-- 第一层：电脑切换胶囊 -->
+        <div id="machine-tabs" class="machine-tabs"></div>
+
+        <!-- 搜索框 -->
+        <div class="search-row">
+          <input id="search-input" type="search" placeholder="搜索项目或子页..." />
+        </div>
+      </div>
+
+      <!-- 第二层（项目折叠）与第三层（项目子页列表） -->
+      <div id="project-tree" class="project-tree"></div>
+    </aside>
+
+    <!-- 主聊天工作区 -->
+    <main class="main-pane">
+      <header class="chat-header">
+        <button id="btn-menu" class="menu-btn" aria-label="打开导航">列表</button>
+        <div class="header-meta">
+          <div id="header-breadcrumb" class="header-breadcrumb">未选择项目子页</div>
+          <div id="header-title" class="header-title">请从左侧选择电脑、项目与子页</div>
+        </div>
+        <div class="header-right">
+          <span id="header-status" class="status-pill offline">未连接</span>
+          <button id="btn-refresh" class="icon-btn" title="刷新当前子页">刷新</button>
+        </div>
+      </header>
+
+      <section id="messages-area" class="messages-area">
+        <div class="empty-state">
+          <div class="empty-title">电脑 → 项目 → 项目子页</div>
+          <div class="empty-desc">点击左上角「列表」选择任意电脑和项目下的子页，即可查看完整聊天记录并直接发文字或图片续聊。</div>
+        </div>
+      </section>
+
+      <!-- 底部多图暂存预览 + 文字输入框 -->
+      <footer class="composer-wrap">
+        <div id="composer-banner" class="composer-banner hidden"></div>
+        <div id="staged-strip" class="staged-strip hidden"></div>
+        <div class="composer-bar">
+          <label class="attach-btn" title="添加图片（仅暂存，发文字时一并提交）">
+            <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
+            <span>图片</span>
+          </label>
+          <textarea id="msg-input" rows="1" placeholder="输入消息发送至当前子页..."></textarea>
+          <button id="btn-stop" class="stop-btn hidden" type="button">停止</button>
+          <button id="btn-send" class="send-btn" type="button">发送</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- 原图全屏预览弹层 -->
+  <div id="lightbox" class="lightbox hidden">
+    <img id="lightbox-img" alt="图片预览" />
+  </div>
+
+  <!-- 轻提示条 -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

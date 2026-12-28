@@ -54,6 +54,41 @@ function writeJsonSafe(filePath, data) {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
 }
 
+// 检测指定会话是否属于 Antigravity 子代理（例如浏览器子代理），避免子代理刷屏通知或污染项目树
+function isSubagentConversation(transcriptPath, payload = null) {
+  if (payload && (payload.parentConversationId || payload.isSubagent === true)) {
+    return true;
+  }
+  if (!transcriptPath || !fs.existsSync(transcriptPath)) {
+    return false;
+  }
+  let fd = null;
+  try {
+    fd = fs.openSync(transcriptPath, 'r');
+    const buf = Buffer.alloc(4096);
+    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (bytesRead <= 0) return false;
+    const head = buf.toString('utf8', 0, bytesRead);
+    const firstLine = head.split(/\r?\n/)[0] || '';
+    if (firstLine.includes('"type":"SYSTEM_MESSAGE"') && (firstLine.includes('sender=') || firstLine.includes('not actually sent by the user'))) {
+      return true;
+    }
+    try {
+      const parsed = JSON.parse(firstLine);
+      if (parsed && parsed.type === 'SYSTEM_MESSAGE' && String(parsed.content || '').includes('sender=')) {
+        return true;
+      }
+    } catch (_) {}
+  } catch (_) {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch (_) {}
+    }
+  }
+  return false;
+}
+
 // 生成按会话 ID 独立隔离的进行中状态文件路径，避免多对话并行时互相覆盖去重状态
 function getInflightPath(conversationId, inflightDir = INFLIGHT_DIR) {
   const safeId = String(conversationId || 'default').replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -1240,6 +1275,7 @@ module.exports = {
   appendLog,
   readJsonSafe,
   writeJsonSafe,
+  isSubagentConversation,
   getInflightPath,
   listActiveInflightRecords,
   hasActiveInflightForConversation,

@@ -33,6 +33,16 @@ if ($LASTEXITCODE -ne 0) { throw '飞书通知离线自测失败' }
 $bridgeScript = Join-Path $root 'notify\feishu-bridge.js'
 & node $bridgeScript --self-test
 if ($LASTEXITCODE -ne 0) { throw '飞书桥接图片暂存离线自测失败' }
+$agentScript = Join-Path $root 'notify\hub-agent.js'
+if (Test-Path $agentScript) {
+    & node $agentScript --self-test
+    if ($LASTEXITCODE -ne 0) { throw 'Hub Agent 离线自测失败' }
+}
+$hubServerScript = Join-Path $root 'hub\hub-server.js'
+if ((Test-Path $hubServerScript) -and (Test-Path (Join-Path $root 'hub\node_modules\ws'))) {
+    & node $hubServerScript --self-test
+    if ($LASTEXITCODE -ne 0) { throw 'Hub Server 离线自测失败' }
+}
 
 Write-Output '========================================='
 Write-Output '4/4 校验全局 hooks.json、agy CLI 与飞书长连接桥接状态'
@@ -46,7 +56,8 @@ Write-Output ("GLOBAL_HOOK_OK=" + $hooksJson.'feishu-project-notify'.Stop[0].com
 $cfgPath = Join-Path $root 'notify\feishu-config.json'
 $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $secretOk = ([string]$cfg.appSecret).Trim().Length -gt 8 -and (-not ([string]$cfg.appSecret).Contains('填入'))
-Write-Output ("FEISHU_CONFIG_STATUS: mode=$($cfg.mode) enabled=$($cfg.enabled) secretReady=$secretOk ownerReady=$([string]$cfg.ownerOpenId -like 'ou_*')")
+$hubEnabled = ($null -ne $cfg.hub) -and ($cfg.hub.enabled -eq $true)
+Write-Output ("FEISHU_CONFIG_STATUS: mode=$($cfg.mode) enabled=$($cfg.enabled) secretReady=$secretOk ownerReady=$([string]$cfg.ownerOpenId -like 'ou_*') hubEnabled=$hubEnabled")
 
 $agyPath = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
 if (Test-Path $agyPath) {

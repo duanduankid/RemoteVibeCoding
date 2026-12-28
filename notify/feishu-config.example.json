@@ -10,8 +10,16 @@
   "onlyWhenFullyIdle": true,
   "minIntervalSeconds": 3,
   "quietHours": "",
+  "legacyFeishuGroupSync": true,
   "mirrorBot": {
     "appId": "填入全机共用的「我（电脑端）」机器人 App ID（例如 cli_xxxxxxxx）",
     "appSecret": "填入全机共用的「我（电脑端）」机器人 App Secret"
+  },
+  "hub": {
+    "enabled": false,
+    "machineId": "home",
+    "machineName": "家里",
+    "wsUrl": "wss://hub.你的域名/ws/agent",
+    "agentToken": "填入家庭小主机 Hub 的 agentToken"
   }
 }

@@ -11,6 +11,10 @@ param(
     [string]$OwnerOpenId = '',
     [string]$MirrorAppId = '',
     [string]$MirrorAppSecret = '',
+    [string]$HubWsUrl = '',
+    [string]$HubAgentToken = '',
+    [string]$HubMachineId = '',
+    [switch]$DisableLegacyFeishuGroups,
     [switch]$EnableAutoStart,
     [switch]$InstallRemoteHub,
     [switch]$ImportRemoteTemplate,
@@ -44,11 +48,12 @@ if (-not (Test-Path $cscPath)) {
 }
 Write-Output 'Windows .NET 编译器检查通过。'
 
-# 步骤 2：安装飞书长连接 SDK 依赖
+# 步骤 2：安装 Node 运行依赖（飞书 SDK + RemoteVibeHub ws）
 Write-Output ''
-Write-Output '[2/7] 检查并安装飞书长连接依赖 (node_modules)...'
+Write-Output '[2/7] 检查并安装 Node 依赖 (node_modules)...'
 $sdkDir = Join-Path $notifyDir 'node_modules\@larksuiteoapi\node-sdk'
-if (-not (Test-Path $sdkDir)) {
+$wsDir = Join-Path $notifyDir 'node_modules\ws'
+if ((-not (Test-Path $sdkDir)) -or (-not (Test-Path $wsDir))) {
     Push-Location $notifyDir
     try {
         & npm.cmd install
@@ -57,17 +62,20 @@ if (-not (Test-Path $sdkDir)) {
         Pop-Location
     }
 } else {
-    Write-Output '飞书 SDK 依赖已就绪，跳过下载。'
+    Write-Output 'Node 依赖已就绪，跳过下载。'
 }
 
 # 步骤 3：编译本机桌面伴侣 AntigravityFocusNav.exe
 Write-Output ''
 Write-Output '[3/7] 编译桌面伴侣 AntigravityFocusNav.exe...'
 $pidFile = Join-Path $notifyDir '.feishu-bridge.pid'
-if (Test-Path $pidFile) {
-    $bp = (Get-Content $pidFile -Raw -ErrorAction SilentlyContinue).Trim()
-    if ($bp -match '^\d+$') { Stop-Process -Id ([int]$bp) -Force -ErrorAction SilentlyContinue }
-    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+$hubPidFile = Join-Path $notifyDir '.hub-agent.pid'
+foreach ($pf in @($pidFile, $hubPidFile)) {
+    if (Test-Path $pf) {
+        $bp = (Get-Content $pf -Raw -ErrorAction SilentlyContinue).Trim()
+        if ($bp -match '^\d+$') { Stop-Process -Id ([int]$bp) -Force -ErrorAction SilentlyContinue }
+        Remove-Item $pf -Force -ErrorAction SilentlyContinue
+    }
 }
 Get-Process -Name 'AntigravityFocusNav' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 400
@@ -77,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { throw 'AntigravityFocusNav.exe 编译失败。' }
 # 步骤 4：写入本机私有配置 feishu-config.json（每台电脑独立，绝不纳入 Git）
 Write-Output ''
 Write-Output '[4/7] 配置本机专属飞书机器人凭证...'
-$hasParamCreds = (-not [string]::IsNullOrWhiteSpace($AppId)) -and (-not [string]::IsNullOrWhiteSpace($AppSecret))
+$hasParamCreds = ((-not [string]::IsNullOrWhiteSpace($AppId)) -and (-not [string]::IsNullOrWhiteSpace($AppSecret))) -or ((-not [string]::IsNullOrWhiteSpace($HubWsUrl)) -and (-not [string]::IsNullOrWhiteSpace($HubAgentToken)))
 $needWriteConfig = $true
 
 if ((Test-Path $configPath) -and (-not $ForceConfig) -and (-not $hasParamCreds)) {
@@ -125,18 +133,28 @@ if ($needWriteConfig) {
     $env:SETUP_OWNER_ID = $OwnerOpenId.Trim()
     $env:SETUP_MIRROR_ID = $MirrorAppId.Trim()
     $env:SETUP_MIRROR_SECRET = $MirrorAppSecret.Trim()
+    $env:SETUP_HUB_WS_URL = $HubWsUrl.Trim()
+    $env:SETUP_HUB_AGENT_TOKEN = $HubAgentToken.Trim()
+    $env:SETUP_HUB_MACHINE_ID = $HubMachineId.Trim()
+    $env:SETUP_DISABLE_LEGACY = if ($DisableLegacyFeishuGroups) { '1' } else { '0' }
 
     $cfgJs = @'
 const fs = require('fs');
+const os = require('os');
 const cfgPath = process.env.SETUP_CFG_PATH;
 const exPath = process.env.SETUP_EXAMPLE_PATH;
 const prev = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, '')) : {};
 const base = fs.existsSync(exPath) ? JSON.parse(fs.readFileSync(exPath, 'utf8').replace(/^\uFEFF/, '')) : {};
 const prevMirrorSecret = (prev.mirrorBot && prev.mirrorBot.appSecret) || '';
+const hubWsUrl = process.env.SETUP_HUB_WS_URL || (prev.hub && prev.hub.wsUrl) || '';
+const hubToken = process.env.SETUP_HUB_AGENT_TOKEN || (prev.hub && prev.hub.agentToken) || '';
+const machineName = process.env.SETUP_MACHINE_NAME || prev.machineName || os.hostname();
+const machineId = (process.env.SETUP_HUB_MACHINE_ID || (prev.hub && prev.hub.machineId) || machineName).replace(/[^a-zA-Z0-9._-]/g, '_') || 'pc';
 const out = Object.assign({}, base, prev, {
   enabled: true,
   mode: 'project_group',
-  machineName: process.env.SETUP_MACHINE_NAME || '',
+  machineName,
+  legacyFeishuGroupSync: process.env.SETUP_DISABLE_LEGACY === '1' ? false : (prev.legacyFeishuGroupSync !== false),
   appId: process.env.SETUP_APP_ID || prev.appId || '',
   appSecret: process.env.SETUP_APP_SECRET || prev.appSecret || '',
   ownerOpenId: process.env.SETUP_OWNER_ID || prev.ownerOpenId || '',
@@ -146,6 +164,13 @@ const out = Object.assign({}, base, prev, {
     appId: process.env.SETUP_MIRROR_ID || (prev.mirrorBot && prev.mirrorBot.appId) || '',
     appSecret: process.env.SETUP_MIRROR_SECRET || prevMirrorSecret,
   },
+  hub: {
+    enabled: Boolean(hubWsUrl && hubToken),
+    machineId,
+    machineName,
+    wsUrl: hubWsUrl,
+    agentToken: hubToken,
+  },
 });
 fs.writeFileSync(cfgPath, JSON.stringify(out, null, 2) + '\n', 'utf8');
 console.log('FEISHU_CONFIG_WRITTEN=OK');
@@ -153,7 +178,7 @@ console.log('FEISHU_CONFIG_WRITTEN=OK');
     $cfgJs | & node
     if ($LASTEXITCODE -ne 0) { throw '写入 feishu-config.json 失败。' }
 
-    Remove-Item Env:SETUP_CFG_PATH, Env:SETUP_EXAMPLE_PATH, Env:SETUP_MACHINE_NAME, Env:SETUP_APP_ID, Env:SETUP_APP_SECRET, Env:SETUP_OWNER_ID, Env:SETUP_MIRROR_ID, Env:SETUP_MIRROR_SECRET -ErrorAction SilentlyContinue
+    Remove-Item Env:SETUP_CFG_PATH, Env:SETUP_EXAMPLE_PATH, Env:SETUP_MACHINE_NAME, Env:SETUP_APP_ID, Env:SETUP_APP_SECRET, Env:SETUP_OWNER_ID, Env:SETUP_MIRROR_ID, Env:SETUP_MIRROR_SECRET, Env:SETUP_HUB_WS_URL, Env:SETUP_HUB_AGENT_TOKEN, Env:SETUP_HUB_MACHINE_ID, Env:SETUP_DISABLE_LEGACY -ErrorAction SilentlyContinue
 }
 
 # 步骤 5：安全合并写入本机 Antigravity 全局 hooks.json（保留其他已有 Hook 配置）

@@ -6,15 +6,45 @@
 
 ## 安全与边界红线（执行前必读）
 
-1. **严禁泄露凭证**：绝不在终端日志、聊天回复或任何提交文件中打印用户的 `appSecret` 或 `mirrorBot.appSecret`。
-2. **个人租户隔离**：在飞书开放平台操作前，**必须确认右上角处于个人租户（如「飞书个人用户」）**，绝不在公司企业租户下创建应用或拉群。
+1. **严禁泄露凭证**：绝不在终端日志、聊天回复或任何提交文件中打印用户的 `appSecret`、`mirrorBot.appSecret` 或 `hub.agentToken`。
+2. **个人租户隔离**：若涉及飞书开放平台操作，**必须确认右上角处于个人租户（如「飞书个人用户」）**，绝不在公司企业租户下创建应用或拉群。
 3. **进程白名单**：`AntigravityFocusNav.exe` 严格仅允许操作进程名为 `Antigravity` 的窗口，严禁修改白名单去扫描或自动化操作微信。
 4. **独立工作区**：仅在 `RemoteVibeCoding` 目录与 `~/.gemini/config/hooks.json` 内操作，不触碰用户的其他业务项目。
-5. **脱离终端拉起**：启动 `AntigravityFocusNav.exe` 时必须使用 `Start-Process -FilePath 'explorer.exe' -ArgumentList '<exe完整路径>'` 脱离当前终端会话，并在另一条独立命令中核验常驻进程与 `BRIDGE_READY` 日志。
+5. **脱离终端拉起**：启动 `AntigravityFocusNav.exe` 时必须使用 `Start-Process -FilePath 'explorer.exe' -ArgumentList '<exe完整路径>'` 脱离当前终端会话，并在另一条独立命令中核验常驻进程与连接日志（`HUB_AGENT_CONNECTED` 或 `BRIDGE_READY`）。
 
 ---
 
-## 场景一：新 Windows 电脑首次全自动部署（仅需用户提供电脑名称）
+## 推荐场景：RemoteVibeHub 模式新电脑零机器人快速接入（推荐）
+
+当你已经在家里的 24 小时小主机部署好 `RemoteVibeHub` 中枢（`hub/hub-server.js` + Cloudflare Tunnel）后，新办公电脑（如 `公司` / `笔记本`）**不需要再登录飞书后台、不需要建新机器人、不需要建任何飞书群**。
+
+只需提供三个信息：本电脑名称（如 `公司`）、中枢 WebSocket 地址（`wss://hub.<你的域名>/ws/agent`）、以及小主机 `hub-config.json` 中的 `agentToken`：
+
+1. 克隆仓库并执行一键初始化（若需要遥控器，末尾追加 `-InstallRemoteHub`）：
+   ```powershell
+   git clone https://github.com/duanduankid/RemoteVibeCoding.git D:\RemoteVibeCoding
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\RemoteVibeCoding\setup-new-pc.ps1" `
+     -NonInteractive `
+     -MachineName "<电脑名称>" `
+     -HubMachineId "<英文标识如office>" `
+     -HubWsUrl "wss://hub.<你的域名>/ws/agent" `
+     -HubAgentToken "<中枢agentToken>" `
+     -DisableLegacyFeishuGroups `
+     -EnableAutoStart
+   ```
+2. 在一条独立命令中验证进程与中枢连接日志：
+   ```powershell
+   $nav = Get-Process -Name 'AntigravityFocusNav' -ErrorAction SilentlyContinue
+   Write-Output ("NAV_PIDS=" + (($nav | ForEach-Object { $_.Id }) -join ','))
+   $hp = (Get-Content 'D:\RemoteVibeCoding\notify\.hub-agent.pid' -Raw -ErrorAction SilentlyContinue).Trim()
+   Write-Output ("HUB_AGENT_PID=" + $hp + " ALIVE=" + [bool](Get-Process -Id ([int]$hp) -ErrorAction SilentlyContinue))
+   Get-Content 'D:\RemoteVibeCoding\notify\hub-agent.log' -Tail 5 -Encoding UTF8
+   ```
+   确认日志出现 `HUB_AGENT_CONNECTED` 后，手机打开 `https://hub.<你的域名>` 即可在顶栏直接看到新增的这台电脑及其全部项目与子页，任务完成自动复用小主机统一的飞书单聊强提醒。
+
+---
+
+## 场景一（传统模式）：纯飞书多群模式新电脑全自动部署（仅需用户提供电脑名称）
 
 假设用户说：“帮我部署 RemoteVibeCoding，这台电脑叫 `公司`”（若用户未说电脑名称，先只问这 1 个问题确认 `MachineName`）。
 

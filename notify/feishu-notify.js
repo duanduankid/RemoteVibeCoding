@@ -15,6 +15,37 @@ const path = require('path');
 const core = require('./feishu-core');
 
 const STATE_PATH = path.join(__dirname, '.last-notify.json');
+const LOCAL_HUB_AGENT_PORT = 18791;
+
+// 向本机 hub-agent 发送非阻塞 Hook 实时通知（500ms 超时，绝不阻塞 Antigravity 主流程）
+function notifyLocalHubAgent(eventPayload, cfg) {
+  const hubCfg = cfg && cfg.hub;
+  if (!hubCfg || hubCfg.enabled !== true) return Promise.resolve();
+  return new Promise((resolve) => {
+    const body = JSON.stringify(eventPayload);
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: LOCAL_HUB_AGENT_PORT,
+        path: '/hook-event',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': Buffer.byteLength(body),
+        },
+        timeout: 500,
+      },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve());
+      }
+    );
+    req.on('timeout', () => { req.destroy(); resolve(); });
+    req.on('error', () => resolve());
+    req.write(body);
+    req.end();
+  });
+}
 
 // 剥离 Antigravity 对话日志中的内部 XML 标签外壳，还原纯净用户提问原文
 function stripUserRequestTags(rawText) {
@@ -280,10 +311,33 @@ async function handlePreInvocation(payload, cfg, {
   skipTurnWatch = false,
 } = {}) {
   const convId = payload.conversationId || 'default';
+  if (core.isSubagentConversation(payload.transcriptPath, payload)) {
+    core.appendLog(`HOOK_SKIPPED_SUBAGENT event=PreInvocation conv=${String(convId).slice(0, 8)}`);
+    return { skipped: true, reason: 'subagent_conversation' };
+  }
   const inflightFile = inflightPath || core.getInflightPath(convId, inflightDir);
   const workspaceList = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
   const workspacePath = workspaceList[0] || payload.cwd || '';
   const { userText, userStepIndex, userCreatedAt } = extractFullTurnContent(payload.transcriptPath, payload.lastUserInput);
+
+  // 若启用了 RemoteVibeHub，第一时间向本机 hub-agent 推送「思考中」状态与会话归属（与旧飞书群互不冲突）
+  if (cfg && cfg.hub && cfg.hub.enabled === true && convId) {
+    const hubMeta = core.normalizeProjectName(workspacePath, cfg);
+    const hubTitle = await resolveConversationTitle(convId, payload.transcriptPath, userText, { allowDesktopTitle: false, threadsPath });
+    await notifyLocalHubAgent({
+      event: 'pre',
+      conversationId: convId,
+      projectName: hubMeta.projectName,
+      workspacePath,
+      title: hubTitle,
+      preview: String(userText || '').slice(0, 70),
+    }, cfg);
+  }
+
+  // 若用户已关闭旧版飞书多群同步，或未配置本机飞书群机器人凭证，仅走 Hub 链路并直接返回
+  if (!cfg || cfg.legacyFeishuGroupSync === false || !core.isAppConfigured(cfg)) {
+    return { skipped: true, reason: 'legacy_feishu_group_disabled' };
+  }
 
   // 每次新思考开始时顺便清理已被覆写淘汰的旧分支记录
   if (payload.conversationId && payload.transcriptPath) {
@@ -429,6 +483,10 @@ async function handleStop(payload, cfg, {
   skipTurnWatch = false,
 } = {}) {
   const convId = payload.conversationId || 'default';
+  if (core.isSubagentConversation(payload.transcriptPath, payload)) {
+    core.appendLog(`HOOK_SKIPPED_SUBAGENT event=Stop conv=${String(convId).slice(0, 8)}`);
+    return;
+  }
   const inflightFile = inflightPath || core.getInflightPath(convId, inflightDir);
   const { userText, userStepIndex, userCreatedAt, assistantText } = extractFullTurnContent(payload.transcriptPath, payload.lastUserInput);
 
@@ -475,6 +533,27 @@ async function handleStop(payload, cfg, {
   const workspacePath = workspaceList[0] || payload.cwd || '';
   const meta = core.normalizeProjectName(workspacePath, cfg);
   const previewInfo = extractFirstUserPromptPreview(payload.transcriptPath, userText);
+
+  // 若启用了 RemoteVibeHub，立即通知本机 hub-agent 推送完整回答并由 Hub 发飞书单聊强提醒
+  if (cfg && cfg.hub && cfg.hub.enabled === true && convId) {
+    const hubTitle = await resolveConversationTitle(convId, payload.transcriptPath, userText, { allowDesktopTitle: false, threadsPath });
+    const hubAnswer = payload.error ? String(payload.error) : (assistantText || '（本轮已完成）');
+    await notifyLocalHubAgent({
+      event: 'stop',
+      conversationId: convId,
+      projectName: meta.projectName,
+      workspacePath,
+      title: hubTitle || previewInfo.title,
+      preview: hubAnswer.slice(0, 70),
+      answerPreview: hubAnswer.slice(0, 180),
+      isError,
+    }, cfg);
+  }
+
+  if (!cfg || cfg.legacyFeishuGroupSync === false || !core.isAppConfigured(cfg)) {
+    clearInflightForConversation(convId, inflightFile);
+    return;
+  }
 
   let targetChatId = '';
   let mainToken = '';
@@ -911,6 +990,22 @@ async function runSelfTest() {
       throw new Error(`多机群命名校验失败: ${mDefault.groupName} | ${mOffice.groupName} | ${mFree.groupName}`);
     }
 
+    // 校验子代理会话（首行为带 sender= 的 SYSTEM_MESSAGE）自动跳过，不刷屏通知
+    const tmpTrSub = path.join(__dirname, '.st-trSub.tmp.jsonl');
+    fs.writeFileSync(
+      tmpTrSub,
+      JSON.stringify({ step_index: 0, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: '<SYSTEM_MESSAGE>\n[Message] sender=parent-uuid content=subagent task\n</SYSTEM_MESSAGE>' }) + '\n',
+      'utf8'
+    );
+    const evBeforeSub = events.length;
+    const subPay = { conversationId: 'conv-subagent-test', workspacePaths: ['D:\\photobooth'], transcriptPath: tmpTrSub, fullyIdle: true };
+    const subPre = await handlePreInvocation(subPay, cfg, testOpts);
+    await handleStop(subPay, cfg, testOpts);
+    try { fs.unlinkSync(tmpTrSub); } catch (_) {}
+    if (!subPre.skipped || subPre.reason !== 'subagent_conversation' || events.length !== evBeforeSub) {
+      throw new Error('子代理会话过滤校验失败');
+    }
+
     console.log('SELF_TEST_PRE_INVOCATION_DEDUP=OK');
     console.log('SELF_TEST_STYLE_A_PATCH=OK');
     console.log('SELF_TEST_INSTANT_UNDO_RECALL=OK');
@@ -918,6 +1013,7 @@ async function runSelfTest() {
     console.log('SELF_TEST_SAME_PROJECT_TOPIC_ISOLATION=OK');
     console.log('SELF_TEST_TOPIC_AT_MENTION=OK');
     console.log('SELF_TEST_MULTI_MACHINE_NAMING=OK');
+    console.log('SELF_TEST_SUBAGENT_FILTER=OK');
     console.log('SELF_TEST_PASSED');
   } finally {
     mockServer.close();
@@ -935,7 +1031,9 @@ async function runHookMode() {
     hookEvent = String(payload.hookEventName || 'Stop');
 
     const cfg = core.loadConfig();
-    if (!core.isAppConfigured(cfg)) {
+    const legacyEnabled = Boolean(cfg && cfg.legacyFeishuGroupSync !== false && core.isAppConfigured(cfg));
+    const hubEnabled = Boolean(cfg && cfg.enabled !== false && cfg.hub && cfg.hub.enabled === true);
+    if (!legacyEnabled && !hubEnabled) {
       core.appendLog(`HOOK_SKIPPED event=${hookEvent} reason=disabled_or_not_configured`);
       return;
     }
